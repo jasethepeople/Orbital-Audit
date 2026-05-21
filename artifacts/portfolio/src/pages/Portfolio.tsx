@@ -1,110 +1,129 @@
 import { useEffect, useRef, useState } from "react";
-import { SceneEngine } from "@/three/SceneEngine";
+import { SceneEngine, ROOMS } from "@/three/SceneEngine";
 
 import img1 from "@assets/1779344883791_1779350525829.jpg";
 import img2 from "@assets/IMG_20260521_002156_1779350533473.jpg";
 import img3 from "@assets/1779344871380_1779350547732.jpg";
 
-// Fallback image per panel index
-const FALLBACKS = [img1, img1, img3, img2, img2];
+const FALLBACKS = [img1, img2, img3, img1, img2];
 
-const NAV_LABELS = ["Welcome", "About Me", "What I Do", "My Projects"];
+const NAV = ["Welcome", "What You Get", "Our Work"];
 
 export default function Portfolio() {
-  const mountRef   = useRef<HTMLDivElement>(null);
-  const engineRef  = useRef<SceneEngine | null>(null);
-  const [active, setActive]     = useState(0);
-  const [booting, setBooting]   = useState(true);
+  const mountRef  = useRef<HTMLDivElement>(null);
+  const engineRef = useRef<SceneEngine | null>(null);
+  const [active, setActive]   = useState(0);
+  const [booting, setBooting] = useState(true);
 
   // Boot dismiss
   useEffect(() => {
-    const t = setTimeout(() => setBooting(false), 2200);
+    const t = setTimeout(() => setBooting(false), 2000);
     return () => clearTimeout(t);
   }, []);
 
-  // Init Three.js scene after boot
+  // Mount Three.js after boot
   useEffect(() => {
     if (booting || !mountRef.current) return;
-
     const engine = new SceneEngine(mountRef.current, FALLBACKS);
-    engine.onSectionChange = setActive;
+    engine.onRoomChange = setActive;
     engineRef.current = engine;
-
-    return () => {
-      engine.destroy();
-      engineRef.current = null;
-    };
+    return () => { engine.destroy(); engineRef.current = null; };
   }, [booting]);
 
-  // Wheel scroll → scene
+  // Wheel
   useEffect(() => {
-    const onWheel = (e: WheelEvent) => {
+    const fn = (e: WheelEvent) => {
       e.preventDefault();
       engineRef.current?.addScrollDelta(e.deltaY);
     };
-    window.addEventListener("wheel", onWheel, { passive: false });
-    return () => window.removeEventListener("wheel", onWheel);
+    window.addEventListener("wheel", fn, { passive: false });
+    return () => window.removeEventListener("wheel", fn);
   }, []);
 
-  // Touch scroll → scene
+  // Touch
   useEffect(() => {
-    let lastY = 0;
-    const onTouchStart = (e: TouchEvent) => { lastY = e.touches[0].clientY; };
-    const onTouchMove  = (e: TouchEvent) => {
-      const dy = lastY - e.touches[0].clientY;
-      lastY = e.touches[0].clientY;
-      engineRef.current?.addScrollDelta(dy * 2);
+    let last = 0;
+    const ts = (e: TouchEvent) => { last = e.touches[0].clientX; };
+    const tm = (e: TouchEvent) => {
+      const dx = last - e.touches[0].clientX;
+      last = e.touches[0].clientX;
+      engineRef.current?.addScrollDelta(dx * 3);
     };
-    window.addEventListener("touchstart", onTouchStart, { passive: true });
-    window.addEventListener("touchmove",  onTouchMove,  { passive: true });
+    window.addEventListener("touchstart", ts, { passive: true });
+    window.addEventListener("touchmove",  tm, { passive: true });
     return () => {
-      window.removeEventListener("touchstart", onTouchStart);
-      window.removeEventListener("touchmove",  onTouchMove);
+      window.removeEventListener("touchstart", ts);
+      window.removeEventListener("touchmove",  tm);
     };
   }, []);
 
-  const navigate = (i: number) => {
-    engineRef.current?.navigateTo(i);
-    setActive(i);
-  };
+  const go = (i: number) => { engineRef.current?.navigateTo(i); setActive(i); };
 
   return (
     <div className="p-root">
-      {/* Three.js mount */}
       {!booting && <div ref={mountRef} className="p-canvas" />}
 
-      {/* Subtle edge vignette */}
+      {/* Vignette */}
       <div className="p-vignette" />
 
       {/* CRT scanlines */}
       <div className="p-crt" />
 
-      {/* Top-left shield */}
+      {/* Brand shield — top left */}
       {!booting && (
-        <div className="p-shield">
-          <div className="p-shield-dot" />
-          <div className="p-shield-info">
-            <strong>PORTFOLIO MAIN CONTROL</strong>
-            <span>EXPLORE RECENT SITES & SYSTEMS</span>
+        <div className="p-brand">
+          <div className="p-brand-dot" />
+          <div className="p-brand-copy">
+            <strong>Elite Web Design Studios</strong>
+            <span>Stunning Results · Built to Grow Your Business</span>
           </div>
         </div>
       )}
 
-      {/* Section label (top-right) */}
+      {/* Room indicator — top right */}
       {!booting && (
-        <div className="p-section-label">
-          {NAV_LABELS[active]}
+        <div className="p-room-tag">
+          <span className="p-room-num">0{active + 1}</span>
+          <span className="p-room-sep">/</span>
+          <span className="p-room-total">0{NAV.length}</span>
+          <span className="p-room-name">{NAV[active]}</span>
         </div>
       )}
 
-      {/* Bottom nav */}
+      {/* Scroll hint arrows — left/right */}
+      {!booting && active > 0 && (
+        <button className="p-arrow p-arrow-left" onClick={() => go(active - 1)}>
+          ‹
+        </button>
+      )}
+      {!booting && active < NAV.length - 1 && (
+        <button className="p-arrow p-arrow-right" onClick={() => go(active + 1)}>
+          ›
+        </button>
+      )}
+
+      {/* Dot progress — bottom centre */}
+      {!booting && (
+        <div className="p-dots">
+          {NAV.map((_, i) => (
+            <button
+              key={i}
+              className={`p-dot${active === i ? " active" : ""}`}
+              onClick={() => go(i)}
+              aria-label={NAV[i]}
+            />
+          ))}
+        </div>
+      )}
+
+      {/* Bottom nav pills */}
       {!booting && (
         <nav className="p-nav">
-          {NAV_LABELS.map((label, i) => (
+          {NAV.map((label, i) => (
             <button
               key={label}
               className={`p-nav-btn${active === i ? " active" : ""}`}
-              onClick={() => navigate(i)}
+              onClick={() => go(i)}
             >
               {label}
             </button>
@@ -115,8 +134,11 @@ export default function Portfolio() {
       {/* Boot screen */}
       {booting && (
         <div className="p-boot">
-          <div className="p-boot-title">SUB-ORBITAL AUDIT</div>
-          <div className="p-boot-sub">LOADING VISUAL SYSTEMS</div>
+          <div className="p-boot-wordmark">
+            <span className="p-boot-word1">ELITE</span>
+            <span className="p-boot-word2">WEB DESIGN</span>
+          </div>
+          <div className="p-boot-tagline">Loading your experience…</div>
           <div className="p-boot-bar"><div className="p-boot-fill" /></div>
         </div>
       )}

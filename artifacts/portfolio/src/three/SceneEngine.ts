@@ -1,271 +1,316 @@
 import * as THREE from "three";
-import { buildTextTexture, SectionType } from "./buildTextPlane";
+import { buildRoomTexture, RoomType } from "./buildTextPlane";
 
 const VIDEO_SRC = "97ddbb3a-2a48-4d22-89c9-d22d32d647c0.mp4";
 const PANELS = 5;
 
-export interface Section {
-  index: number;
-  type: SectionType;
-  panelIndex: number; // which video panel (0-4)
-  position: THREE.Vector3;
-  bgPlane?: THREE.Mesh;
-  textPlane?: THREE.Mesh;
-}
-
-const SECTIONS: Omit<Section, "bgPlane" | "textPlane">[] = [
-  { index: 0, type: "hero",     panelIndex: 0, position: new THREE.Vector3(0,    0,    0)    },
-  { index: 1, type: "about",    panelIndex: 1, position: new THREE.Vector3(-2.8, -5.5, -0.4) },
-  { index: 2, type: "skills",   panelIndex: 2, position: new THREE.Vector3( 2.8, -11,  -0.4) },
-  { index: 3, type: "projects", panelIndex: 0, position: new THREE.Vector3(0,   -16.5, -0.2) },
+// Horizontal room layout — Roku-style carousel on X axis
+export const ROOMS: Array<{
+  type: RoomType;
+  panelIndex: number;
+  x: number;
+}> = [
+  { type: "welcome",  panelIndex: 0, x: 0  },
+  { type: "services", panelIndex: 1, x: 11 },
+  { type: "work",     panelIndex: 2, x: 22 },
 ];
-
-// Scroll target per section (camera Y = -position.y, camera X = position.x)
-export const SECTION_CAMERA: Array<{ x: number; y: number }> = [
-  { x: 0,    y: 0    },
-  { x: -2.8, y: 5.5  },
-  { x:  2.8, y: 11   },
-  { x:  0,   y: 16.5 },
-];
-
-export const MAX_SCROLL_Y = 16.5;
 
 export class SceneEngine {
-  scene: THREE.Scene;
-  camera: THREE.PerspectiveCamera;
-  renderer: THREE.WebGLRenderer;
-  sections: Section[];
+  renderer:  THREE.WebGLRenderer;
+  scene:     THREE.Scene;
+  camera:    THREE.PerspectiveCamera;
 
-  targetCamX = 0;
-  targetCamY = 0;
-  currentCamX = 0;
-  currentCamY = 0;
+  // Camera targets
+  targetX  = 0;
+  currentX = 0;
+
+  // Mouse parallax
+  private _mouseX = 0;
+  private _mouseY = 0;
+
+  // Background group moves at 0.2× (far layer)
+  private _bgGroup: THREE.Group;
+  // Mid group moves at 1× (glass text panels)
+  private _midGroup: THREE.Group;
+  // Foreground group stays near camera, tilts with mouse
+  private _fgGroup: THREE.Group;
 
   private _video: HTMLVideoElement;
-  private _videoTexture: THREE.VideoTexture;
-  private _fallbackTextures: THREE.Texture[] = [];
+  private _videoTex: THREE.VideoTexture;
+
   private _rafId = 0;
   private _clock = new THREE.Clock();
   private _destroyed = false;
 
-  onSectionChange?: (index: number) => void;
+  onRoomChange?: (index: number) => void;
+  private _activeRoom = 0;
 
   constructor(container: HTMLElement, fallbackImages: string[]) {
-    // ── Scene ──
-    this.scene = new THREE.Scene();
-    this.scene.fog = new THREE.FogExp2(0x010402, 0.055);
-
-    // ── Camera ──
-    this.camera = new THREE.PerspectiveCamera(
-      52,
-      container.clientWidth / container.clientHeight,
-      0.1,
-      200
-    );
-    this.camera.position.set(0, 0, 7.5);
-
-    // ── Renderer ──
+    // ── Renderer ──────────────────────────────────────────────────────────
     this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     this.renderer.setSize(container.clientWidth, container.clientHeight);
     this.renderer.setClearColor(0x010402, 1);
     container.appendChild(this.renderer.domElement);
 
-    // ── Video texture ──
+    // ── Scene & camera ────────────────────────────────────────────────────
+    this.scene  = new THREE.Scene();
+    this.scene.fog = new THREE.FogExp2(0x010402, 0.038);
+
+    this.camera = new THREE.PerspectiveCamera(
+      50,
+      container.clientWidth / container.clientHeight,
+      0.1, 300
+    );
+    this.camera.position.set(0, 0, 8);
+
+    // ── Groups for depth layers ───────────────────────────────────────────
+    this._bgGroup  = new THREE.Group();   // Far   — parallax 0.2×
+    this._midGroup = new THREE.Group();   // Mid   — parallax 1.0×
+    this._fgGroup  = new THREE.Group();   // Close — tilts with mouse
+    this.scene.add(this._bgGroup, this._midGroup, this._fgGroup);
+
+    // ── Video texture ─────────────────────────────────────────────────────
     this._video = document.createElement("video");
     this._video.src = VIDEO_SRC;
-    this._video.loop = true;
-    this._video.muted = true;
-    this._video.playsInline = true;
-    this._video.autoplay = true;
+    Object.assign(this._video, { loop: true, muted: true, playsInline: true, autoplay: true });
     this._video.load();
     this._video.play().catch(() => {});
 
-    this._videoTexture = new THREE.VideoTexture(this._video);
-    this._videoTexture.minFilter = THREE.LinearFilter;
-    this._videoTexture.magFilter = THREE.LinearFilter;
-    this._videoTexture.colorSpace = THREE.SRGBColorSpace;
+    this._videoTex = new THREE.VideoTexture(this._video);
+    this._videoTex.minFilter = THREE.LinearFilter;
+    this._videoTex.magFilter = THREE.LinearFilter;
+    this._videoTex.colorSpace = THREE.SRGBColorSpace;
 
-    // ── Fallback textures ──
+    // Fallback loader
     const loader = new THREE.TextureLoader();
-    this._fallbackTextures = fallbackImages.map((src) => {
-      const t = loader.load(src);
+    const fallbacks = fallbackImages.map((s) => {
+      const t = loader.load(s);
       t.colorSpace = THREE.SRGBColorSpace;
       return t;
     });
 
-    // ── Build sections ──
-    this.sections = SECTIONS.map((s) => ({ ...s }));
-    this.sections.forEach((s) => this._buildSection(s));
+    // ── Build rooms ───────────────────────────────────────────────────────
+    ROOMS.forEach((room, i) => this._buildRoom(room, i, fallbacks));
 
-    // ── Ambient particles ──
+    // ── Cockpit foreground frame ──────────────────────────────────────────
+    this._buildCockpitFrame();
+
+    // ── Particles ─────────────────────────────────────────────────────────
     this._addParticles();
 
-    // ── Resize ──
-    this._onResize = this._onResize.bind(this);
-    window.addEventListener("resize", this._onResize);
+    // ── Events ────────────────────────────────────────────────────────────
+    this._onResize   = this._onResize.bind(this);
+    this._onMouse    = this._onMouse.bind(this);
+    window.addEventListener("resize",    this._onResize);
+    window.addEventListener("mousemove", this._onMouse);
 
-    // ── Render loop ──
     this._tick();
   }
 
-  // ── Build one video + text mesh pair ─────────────────────────────────────
-  private _buildSection(s: Section) {
-    const vHeight = 1 / PANELS;
-    // UV: panel 0 = top of video = UV Y [0.8, 1.0], panel 4 = bottom = [0.0, 0.2]
-    const vMin = 1 - (s.panelIndex + 1) * vHeight;
-    const vMax = vMin + vHeight;
+  // ── Build one room (bg video slice + glass text) ──────────────────────────
+  private _buildRoom(
+    room: typeof ROOMS[number],
+    i: number,
+    fallbacks: THREE.Texture[]
+  ) {
+    const vH   = 1 / PANELS;
+    const vMin = 1 - (room.panelIndex + 1) * vH;
+    const vMax = vMin + vH;
 
-    // Background video plane (4:2.25 aspect, wider than a 16:9 slide for immersion)
-    const bgGeo = new THREE.PlaneGeometry(9.6, 5.4);
-    const uvAttr = bgGeo.attributes.uv as THREE.BufferAttribute;
-    for (let i = 0; i < uvAttr.count; i++) {
-      const v = uvAttr.getY(i);
-      // remap [0,1] → [vMin, vMax]
-      uvAttr.setY(i, v * (vMax - vMin) + vMin);
+    // — Far background plane —
+    // Positioned far back (z = -14) and wider for the cinematic feel
+    const bgGeo = new THREE.PlaneGeometry(20, 11.25);
+    const uvBg  = bgGeo.attributes.uv as THREE.BufferAttribute;
+    for (let j = 0; j < uvBg.count; j++) {
+      uvBg.setY(j, uvBg.getY(j) * (vMax - vMin) + vMin);
     }
-    uvAttr.needsUpdate = true;
-
-    // Use video; fall back to image if video errors
-    const fallbackTex = this._fallbackTextures[s.panelIndex] ?? this._fallbackTextures[0];
-    let usingVideo = true;
-    this._video.addEventListener("error", () => { usingVideo = false; }, { once: true });
+    uvBg.needsUpdate = true;
 
     const bgMat = new THREE.MeshBasicMaterial({
-      map: this._videoTexture,
-      transparent: false,
-      color: new THREE.Color(0.88, 1, 0.92), // slight green tint
+      map: this._videoTex,
+      color: new THREE.Color(0.82, 1, 0.88),
     });
 
-    const bgMesh = new THREE.Mesh(bgGeo, bgMat);
-    bgMesh.position.copy(s.position);
-    this.scene.add(bgMesh);
-    s.bgPlane = bgMesh;
-
-    // Swap to fallback image after a moment if video hasn't started
+    // Fallback after 3 s if video didn't start
     setTimeout(() => {
       if (this._video.readyState < 2) {
-        bgMat.map = fallbackTex;
+        bgMat.map = fallbacks[room.panelIndex] ?? fallbacks[0];
         bgMat.needsUpdate = true;
       }
     }, 3000);
 
-    // Text overlay plane (transparent, additive — floats over video)
-    const textTex = buildTextTexture(s.type);
-    const textGeo = new THREE.PlaneGeometry(9.6, 5.4);
+    const bgMesh = new THREE.Mesh(bgGeo, bgMat);
+    // bg X position is scaled to 0.2 of the room X so it lags behind = parallax
+    bgMesh.position.set(room.x * 0.2, 0, -14);
+    this._bgGroup.add(bgMesh);
+
+    // — Glass text plane —
+    const textTex = buildRoomTexture(room.type);
+    const textGeo = new THREE.PlaneGeometry(11, 6.18);
     const textMat = new THREE.MeshBasicMaterial({
-      map: textTex,
+      map:        textTex,
       transparent: true,
-      blending: THREE.AdditiveBlending,
+      blending:   THREE.AdditiveBlending,
       depthWrite: false,
     });
     const textMesh = new THREE.Mesh(textGeo, textMat);
-    textMesh.position.set(
-      s.position.x,
-      s.position.y,
-      s.position.z + 0.35
-    );
-    this.scene.add(textMesh);
-    s.textPlane = textMesh;
+    textMesh.position.set(room.x, 0, -1.5);
+    textMesh.userData.roomIndex = i;
+    this._midGroup.add(textMesh);
   }
 
-  // ── Floating dust particles ───────────────────────────────────────────────
+  // ── Cockpit frame (foreground, tilts with mouse) ──────────────────────────
+  private _buildCockpitFrame() {
+    // Thin neon border lines that frame the viewport like a cockpit windshield
+    const mat = new THREE.LineBasicMaterial({
+      color: 0x00ff66,
+      transparent: true,
+      opacity: 0.22,
+    });
+
+    const corners = [
+      // Top-left bracket
+      [-7.8,  4.1, 0], [-8.6,  4.1, 0], [-8.6,  3.1, 0],
+      // Top-right bracket
+      [ 7.8,  4.1, 0], [ 8.6,  4.1, 0], [ 8.6,  3.1, 0],
+      // Bottom-left bracket
+      [-7.8, -4.1, 0], [-8.6, -4.1, 0], [-8.6, -3.1, 0],
+      // Bottom-right bracket
+      [ 7.8, -4.1, 0], [ 8.6, -4.1, 0], [ 8.6, -3.1, 0],
+    ];
+
+    const segments: Array<[number[], number[]]> = [
+      [[-8.6, 4.1, 0], [-7.8, 4.1, 0]],   // top-left H
+      [[-8.6, 4.1, 0], [-8.6, 3.1, 0]],   // top-left V
+      [[ 7.8, 4.1, 0], [ 8.6, 4.1, 0]],   // top-right H
+      [[ 8.6, 4.1, 0], [ 8.6, 3.1, 0]],   // top-right V
+      [[-8.6,-4.1, 0], [-7.8,-4.1, 0]],   // bot-left H
+      [[-8.6,-3.1, 0], [-8.6,-4.1, 0]],   // bot-left V
+      [[ 7.8,-4.1, 0], [ 8.6,-4.1, 0]],   // bot-right H
+      [[ 8.6,-3.1, 0], [ 8.6,-4.1, 0]],   // bot-right V
+    ];
+
+    segments.forEach(([a, b]) => {
+      const geo = new THREE.BufferGeometry().setFromPoints([
+        new THREE.Vector3(...a as [number,number,number]),
+        new THREE.Vector3(...b as [number,number,number]),
+      ]);
+      this._fgGroup.add(new THREE.Line(geo, mat));
+    });
+
+    // Subtle horizontal dashboard ledge at bottom
+    const dashGeo = new THREE.BufferGeometry().setFromPoints([
+      new THREE.Vector3(-9, -4.8, 0),
+      new THREE.Vector3( 9, -4.8, 0),
+    ]);
+    const dashMat = new THREE.LineBasicMaterial({
+      color: 0x00ff66, transparent: true, opacity: 0.12,
+    });
+    this._fgGroup.add(new THREE.Line(dashGeo, dashMat));
+
+    // Keep foreground close to camera
+    this._fgGroup.position.z = 6;
+  }
+
+  // ── Particles ─────────────────────────────────────────────────────────────
   private _addParticles() {
-    const count = 420;
-    const geo = new THREE.BufferGeometry();
-    const pos = new Float32Array(count * 3);
+    const count = 600;
+    const geo   = new THREE.BufferGeometry();
+    const pos   = new Float32Array(count * 3);
     for (let i = 0; i < count; i++) {
-      pos[i * 3]     = (Math.random() - 0.5) * 28;
-      pos[i * 3 + 1] = (Math.random() - 0.5) * 40;
-      pos[i * 3 + 2] = (Math.random() - 0.5) * 14;
+      pos[i*3]   = (Math.random() - 0.5) * 60;
+      pos[i*3+1] = (Math.random() - 0.5) * 30;
+      pos[i*3+2] = (Math.random() - 0.5) * 20;
     }
     geo.setAttribute("position", new THREE.BufferAttribute(pos, 3));
     const mat = new THREE.PointsMaterial({
-      color: 0x00ff66,
-      size: 0.045,
-      transparent: true,
-      opacity: 0.35,
-      sizeAttenuation: true,
+      color: 0x00ff66, size: 0.04, transparent: true,
+      opacity: 0.25, sizeAttenuation: true,
     });
-    this.scene.add(new THREE.Points(geo, mat));
+    // Particles go in mid group so they travel with camera
+    this._midGroup.add(new THREE.Points(geo, mat));
   }
 
-  // ── Navigate to a section ─────────────────────────────────────────────────
+  // ── Navigate to room ───────────────────────────────────────────────────────
   navigateTo(index: number) {
-    const target = SECTION_CAMERA[index];
-    if (!target) return;
-    this.targetCamX = target.x;
-    this.targetCamY = target.y;
-    this.onSectionChange?.(index);
+    const room = ROOMS[index];
+    if (!room) return;
+    this.targetX = room.x;
+    this._activeRoom = index;
+    this.onRoomChange?.(index);
   }
 
-  // ── Scroll delta handler ──────────────────────────────────────────────────
+  // ── Scroll delta ──────────────────────────────────────────────────────────
   addScrollDelta(delta: number) {
-    this.targetCamY = THREE.MathUtils.clamp(
-      this.targetCamY + delta * 0.006,
+    this.targetX = THREE.MathUtils.clamp(
+      this.targetX + delta * 0.018,
       0,
-      MAX_SCROLL_Y
+      ROOMS[ROOMS.length - 1].x
     );
-    // Derive X sway from Y travel
-    const t = this.targetCamY / MAX_SCROLL_Y;
-    if (t < 0.18)       this.targetCamX = 0;
-    else if (t < 0.45)  this.targetCamX = -2.8;
-    else if (t < 0.72)  this.targetCamX = 2.8;
-    else                this.targetCamX = 0;
-
-    // Fire section change
-    const idx =
-      t < 0.18 ? 0 :
-      t < 0.45 ? 1 :
-      t < 0.72 ? 2 : 3;
-    this.onSectionChange?.(idx);
+    // Snap active room based on proximity
+    let closest = 0;
+    let minDist  = Infinity;
+    ROOMS.forEach((r, i) => {
+      const d = Math.abs(r.x - this.targetX);
+      if (d < minDist) { minDist = d; closest = i; }
+    });
+    if (closest !== this._activeRoom) {
+      this._activeRoom = closest;
+      this.onRoomChange?.(closest);
+    }
   }
 
-  // ── Render loop ───────────────────────────────────────────────────────────
+  // ── Render loop ────────────────────────────────────────────────────────────
   private _tick() {
     if (this._destroyed) return;
     this._rafId = requestAnimationFrame(() => this._tick());
 
-    const elapsed = this._clock.getElapsedTime();
-    const alpha = 0.075;
+    const t = this._clock.getElapsedTime();
+    const ease = 0.07;
 
-    this.currentCamX += (this.targetCamX - this.currentCamX) * alpha;
-    this.currentCamY += (this.targetCamY - this.currentCamY) * alpha;
+    this.currentX += (this.targetX - this.currentX) * ease;
 
-    this.camera.position.x = this.currentCamX;
-    this.camera.position.y = -this.currentCamY;
+    // Camera follows mid group (1×)
+    this.camera.position.x = this.currentX;
 
-    // Subtle tilt toward direction of travel
-    this.camera.rotation.y = THREE.MathUtils.degToRad(
-      (this.targetCamX - this.currentCamX) * -1.2
-    );
+    // Background group: 0.2× parallax (far, slow)
+    this._bgGroup.position.x = this.currentX * 0.2;
 
-    // Per-section breathing + tilt
-    this.sections.forEach((s) => {
-      if (!s.bgPlane || !s.textPlane) return;
-      const breathe = Math.sin(elapsed * 0.55 + s.index * 1.3) * 0.018;
-      const tilt = (this.currentCamX - s.position.x) * 0.06;
+    // Foreground cockpit tilts gently with mouse
+    this._fgGroup.rotation.y = this._mouseX * 0.04;
+    this._fgGroup.rotation.x = this._mouseY * 0.025;
 
-      s.bgPlane.rotation.y  = tilt;
-      s.textPlane.rotation.y = tilt;
-      s.textPlane.position.z = s.position.z + 0.35 + breathe;
+    // Global scene breathes slightly with mouse for depth feel
+    this.scene.rotation.y = this._mouseX * 0.012;
+    this.scene.rotation.x = this._mouseY * 0.008;
+
+    // Text planes breathe individually
+    this._midGroup.children.forEach((child) => {
+      if (child instanceof THREE.Mesh && child.userData.roomIndex !== undefined) {
+        child.position.z = -1.5 + Math.sin(t * 0.4 + child.userData.roomIndex * 1.8) * 0.06;
+      }
     });
 
     this.renderer.render(this.scene, this.camera);
   }
 
   private _onResize() {
-    const w = window.innerWidth;
-    const h = window.innerHeight;
-    this.camera.aspect = w / h;
+    this.camera.aspect = window.innerWidth / window.innerHeight;
     this.camera.updateProjectionMatrix();
-    this.renderer.setSize(w, h);
+    this.renderer.setSize(window.innerWidth, window.innerHeight);
+  }
+
+  private _onMouse(e: MouseEvent) {
+    this._mouseX = (e.clientX / window.innerWidth)  * 2 - 1;
+    this._mouseY = -((e.clientY / window.innerHeight) * 2 - 1);
   }
 
   destroy() {
     this._destroyed = true;
     cancelAnimationFrame(this._rafId);
-    window.removeEventListener("resize", this._onResize);
+    window.removeEventListener("resize",    this._onResize);
+    window.removeEventListener("mousemove", this._onMouse);
     this._video.pause();
     this._video.src = "";
     this.renderer.dispose();
