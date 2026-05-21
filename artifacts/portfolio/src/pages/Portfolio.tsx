@@ -1,4 +1,10 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
+
+import panel1 from "@assets/1779344883791_1779350525829.jpg";
+import panel2 from "@assets/IMG_20260521_002156_1779350533473.jpg";
+import panel3 from "@assets/1779344871380_1779350547732.jpg";
+
+const BG_IMAGES = [panel1, panel1, panel2, panel2, panel3];
 
 const SECTORS = [
   { id: "sector-0", label: "S_01//HERO", panel: 0 },
@@ -45,7 +51,6 @@ export default function Portfolio() {
   const [visiblePanels, setVisiblePanels] = useState<Set<number>>(new Set([0]));
   const [skillsAnimated, setSkillsAnimated] = useState(false);
   const [logs, setLogs] = useState<string[]>(["[SYS_MONITOR]: Awaiting stream parsing pipelines..."]);
-  const videoRef = useRef<HTMLVideoElement>(null);
 
   useEffect(() => {
     const timer = setTimeout(() => setBooting(false), 2100);
@@ -56,10 +61,7 @@ export default function Portfolio() {
     const interval = setInterval(() => {
       const ts = new Date().toISOString().slice(11, 19);
       const line = SYSTEM_LOGS[Math.floor(Math.random() * SYSTEM_LOGS.length)];
-      setLogs((prev) => {
-        const next = [...prev, `[${ts}] ${line}`];
-        return next.slice(-5);
-      });
+      setLogs((prev) => [...prev, `[${ts}] ${line}`].slice(-5));
     }, 3000);
     return () => clearInterval(interval);
   }, []);
@@ -77,9 +79,6 @@ export default function Portfolio() {
           setActiveSector(index);
           setVisiblePanels((prev) => new Set([...prev, index]));
           if (index === 2) setSkillsAnimated(true);
-          if (videoRef.current) {
-            videoRef.current.style.transform = `translateY(-${index * 20}%)`;
-          }
         }
       });
     };
@@ -90,6 +89,27 @@ export default function Portfolio() {
   return (
     <div className="portfolio-root">
       <div className="crt-overlay" />
+
+      {/* Crossfading background image layers */}
+      <div className="bg-layer-stack">
+        {[panel1, panel2, panel3].map((img, i) => {
+          const isActive =
+            (i === 0 && activeSector <= 1) ||
+            (i === 1 && activeSector >= 2 && activeSector <= 3) ||
+            (i === 2 && activeSector === 4);
+          return (
+            <div
+              key={i}
+              className="bg-layer"
+              style={{
+                backgroundImage: `url(${img})`,
+                opacity: isActive ? 1 : 0,
+              }}
+            />
+          );
+        })}
+        <div className="bg-layer-tint" />
+      </div>
 
       <div className="hud-watermark-shield">
         <div className="shield-signal-dot" />
@@ -102,12 +122,6 @@ export default function Portfolio() {
         </div>
       </div>
 
-      <div className="video-container-layer">
-        <video ref={videoRef} autoPlay loop muted playsInline id="hud-video-engine">
-          <source src="97ddbb3a-2a48-4d22-89c9-d22d32d647c0.mp4" type="video/mp4" />
-        </video>
-      </div>
-
       <div className="minimap-widget">
         <div className="minimap-title">RADAR SECTOR TRACK</div>
         <div className="minimap-grid">
@@ -115,7 +129,6 @@ export default function Portfolio() {
             <div
               key={i}
               className={`minimap-cell${activeSector === i ? " active" : ""}`}
-              data-sector={i}
             />
           ))}
         </div>
@@ -134,7 +147,7 @@ export default function Portfolio() {
       </nav>
 
       <div className="scroll-wrapper">
-        <section id="sector-0" className="sector-view" data-panel="0">
+        <section id="sector-0" className="sector-view">
           <div className={`hud-panel${visiblePanels.has(0) ? " visible" : ""}`}>
             <div className="hud-panel-header">
               <span className="hud-panel-title">SYSTEMS AUDIT INITIALIZED</span>
@@ -150,7 +163,7 @@ export default function Portfolio() {
           </div>
         </section>
 
-        <section id="sector-1" className="sector-view" data-panel="1">
+        <section id="sector-1" className="sector-view">
           <div className={`hud-panel${visiblePanels.has(1) ? " visible" : ""}`}>
             <div className="hud-panel-header">
               <span className="hud-panel-title">AUDITOR TELEMETRY PROFILE</span>
@@ -169,7 +182,7 @@ export default function Portfolio() {
           </div>
         </section>
 
-        <section id="sector-2" className="sector-view" data-panel="2">
+        <section id="sector-2" className="sector-view">
           <div className={`hud-panel${visiblePanels.has(2) ? " visible" : ""}`}>
             <div className="hud-panel-header">
               <span className="hud-panel-title">SYSTEM COMPILATION STACK</span>
@@ -193,7 +206,7 @@ export default function Portfolio() {
           </div>
         </section>
 
-        <section id="sector-3" className="sector-view" data-panel="3">
+        <section id="sector-3" className="sector-view">
           <div className={`hud-panel wide${visiblePanels.has(3) ? " visible" : ""}`}>
             <div className="hud-panel-header">
               <span className="hud-panel-title">SALVAGED PRODUCTION MODULES</span>
@@ -209,7 +222,7 @@ export default function Portfolio() {
           </div>
         </section>
 
-        <section id="sector-4" className="sector-view" data-panel="4">
+        <section id="sector-4" className="sector-view">
           <div className={`hud-panel${visiblePanels.has(4) ? " visible" : ""}`}>
             <div className="hud-panel-header">
               <span className="hud-panel-title">ESTABLISH EXTERNAL TRANSIT LINK</span>
