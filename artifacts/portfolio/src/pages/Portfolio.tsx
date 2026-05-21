@@ -92,17 +92,17 @@ const CONTENT: Record<RoomId, RoomContent> = {
     ),
   },
   3: {
-    eyebrow: "Ready to Launch",
-    title:   "Start Your Project",
+    eyebrow: "💥  Touchdown — Systems Still Online",
+    title:   "Ready to Launch Your Project?",
     body: (
       <>
         <p className="pc-lead">
-          Ready to upgrade your business with a fast, modern website that
-          commands respect and drives real results?
+          Rough landing, clean systems. Even after all that turbulence our
+          platform is still completely active, secure, and ready to go.
         </p>
         <p className="pc-lead" style={{ marginTop: "0.75rem" }}>
-          Get a direct quote or view our deployment timelines — reach out to
-          our design office today.
+          Ready to upgrade your business with a premium website that commands
+          respect and turns visitors into paying customers?
         </p>
         <div className="pc-contact">
           admin@sector4g.network
@@ -129,6 +129,7 @@ export default function Portfolio() {
   const [active,   setActive]   = useState<RoomId>(0);
   const [visible,  setVisible]  = useState<RoomId>(0);  // what's actually rendered
   const [fading,   setFading]   = useState(false);
+  const [impact,   setImpact]   = useState(false);  // white-flash on crash
 
   // Boot dismiss
   useEffect(() => {
@@ -141,6 +142,10 @@ export default function Portfolio() {
     if (booting || !mountRef.current) return;
     const engine = new SceneEngine(mountRef.current, FALLBACKS);
     engine.onRoomChange = (id) => setActive(id);
+    engine.onImpact = () => {
+      setImpact(true);
+      setTimeout(() => setImpact(false), 600);
+    };
     engineRef.current = engine;
     return () => { engine.destroy(); engineRef.current = null; };
   }, [booting]);
@@ -217,6 +222,8 @@ export default function Portfolio() {
       <div className="p-vignette" />
       {/* CRT scanlines */}
       <div className="p-crt" />
+      {/* Impact flash */}
+      {impact && <div className="p-impact-flash" />}
 
       {/* ── Fixed text overlay — never moves, never clips ───────────────── */}
       {!booting && (
